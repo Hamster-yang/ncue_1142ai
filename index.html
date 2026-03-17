@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 猜拳遊戲</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --primary:      #6366f1;
+      --primary-dark: #4f46e5;
+      --accent:       #ec4899;
+      --success:      #22c55e;
+      --danger:       #ef4444;
+      --warning:      #f59e0b;
+      --bg:           #0f172a;
+      --surface:      #1e293b;
+      --surface2:     #334155;
+      --text:         #f1f5f9;
+      --muted:        #94a3b8;
+      --border:       #334155;
+      --radius:       14px;
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px 16px 48px;
+    }
+
+    .container { max-width: 1120px; margin: 0 auto; }
+
+    /* ---- Header ---- */
+    header { text-align: center; margin-bottom: 36px; }
+    header h1 {
+      font-size: clamp(1.8rem, 4vw, 2.8rem);
+      font-weight: 800;
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      letter-spacing: -0.02em;
+    }
+    header p { color: var(--muted); margin-top: 8px; font-size: 1rem; }
+
+    /* ---- Cards ---- */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      margin-bottom: 24px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .step-badge {
+      width: 26px; height: 26px;
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      border-radius: 50%;
+      font-size: 0.8rem;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .card-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    /* ---- URL Input ---- */
+    .url-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .url-row input {
+      flex: 1;
+      min-width: 0;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 11px 16px;
+      color: var(--text);
+      font-size: 0.95rem;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .url-row input:focus { border-color: var(--primary); }
+    .url-row input::placeholder { color: var(--muted); }
+
+    /* ---- Buttons ---- */
+    .btn {
+      padding: 11px 22px;
+      border: none;
+      border-radius: 9px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s;
+      white-space: nowrap;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-dark); transform: translateY(-1px); }
+    .btn-primary:disabled { background: var(--surface2); color: var(--muted); cursor: not-allowed; }
+
+    .btn-play {
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      color: #fff;
+      font-size: 1.25rem;
+      padding: 18px 56px;
+      border-radius: 100px;
+      box-shadow: 0 4px 28px rgba(99,102,241,.4);
+      letter-spacing: 0.04em;
+    }
+    .btn-play:hover:not(:disabled) { transform: translateY(-3px); box-shadow: 0 8px 36px rgba(99,102,241,.55); }
+    .btn-play:active:not(:disabled) { transform: translateY(0); }
+    .btn-play:disabled { background: var(--surface2); color: var(--muted); box-shadow: none; cursor: not-allowed; }
+
+    .btn-ghost {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 8px 20px;
+      font-size: 0.85rem;
+      margin-top: 10px;
+    }
+    .btn-ghost:hover { border-color: var(--muted); color: var(--text); }
+
+    /* ---- Status Badge ---- */
+    .status-wrap { margin-top: 14px; }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 14px;
+      border-radius: 100px;
+      font-size: 0.82rem;
+      font-weight: 500;
+    }
+    .status-badge.idle    { background: rgba(148,163,184,.12); color: var(--muted); }
+    .status-badge.loading { background: rgba(245,158, 11,.14); color: var(--warning); }
+    .status-badge.ready   { background: rgba( 34,197, 94,.14); color: var(--success); }
+    .status-badge.error   { background: rgba(239, 68, 68,.14); color: var(--danger); }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .status-badge.loading .status-dot { animation: blink 1s infinite; }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.2} }
+
+    /* ---- Game Layout ---- */
+    .game-layout {
+      display: grid;
+      grid-template-columns: 1fr 300px;
+      gap: 24px;
+    }
+    @media (max-width: 760px) { .game-layout { grid-template-columns: 1fr; } }
+
+    /* ---- Camera ---- */
+    .cam-card { padding: 0; overflow: hidden; }
+    .cam-card-header {
+      padding: 14px 22px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .cam-body {
+      position: relative;
+      background: #070e1c;
+      aspect-ratio: 4/3;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    #webcam-container {
+      width: 100%; height: 100%;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #webcam-container canvas { width: 100% !important; height: 100% !important; object-fit: cover; }
+    .cam-placeholder { text-align: center; color: var(--muted); }
+    .cam-placeholder svg { width: 60px; height: 60px; margin-bottom: 12px; opacity: .35; }
+    .cam-placeholder p { font-size: 0.9rem; }
+
+    /* ---- Prediction Panel ---- */
+    .pred-panel { display: flex; flex-direction: column; gap: 18px; }
+
+    .gesture-card { text-align: center; }
+    .gesture-icon {
+      font-size: 4.5rem;
+      line-height: 1;
+      margin: 8px 0 6px;
+      display: block;
+      transition: transform 0.15s;
+    }
+    .gesture-name { font-size: 1.4rem; font-weight: 700; }
+    .gesture-conf { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
+
+    .conf-bars { display: flex; flex-direction: column; gap: 11px; }
+    .conf-item { display: flex; flex-direction: column; gap: 4px; }
+    .conf-label-row { display: flex; justify-content: space-between; font-size: 0.83rem; }
+    .conf-label { color: var(--text); font-weight: 500; }
+    .conf-val   { color: var(--muted); }
+    .conf-track { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+    .conf-fill  { height: 100%; border-radius: 4px; background: var(--surface2); transition: width .12s ease-out; }
+    .conf-fill.top { background: linear-gradient(90deg, var(--primary), var(--accent)); }
+
+    /* ---- Scoreboard ---- */
+    .scoreboard { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin-bottom: 22px; }
+    .score-item { padding: 18px 12px; border-radius: var(--radius); text-align: center; }
+    .score-item.wins   { background: rgba( 34,197, 94,.1); border: 1px solid rgba( 34,197, 94,.25); }
+    .score-item.draws  { background: rgba(245,158, 11,.1); border: 1px solid rgba(245,158, 11,.25); }
+    .score-item.losses { background: rgba(239, 68, 68,.1); border: 1px solid rgba(239, 68, 68,.25); }
+    .score-num { font-size: 2.6rem; font-weight: 800; line-height: 1; }
+    .score-item.wins   .score-num { color: var(--success); }
+    .score-item.draws  .score-num { color: var(--warning); }
+    .score-item.losses .score-num { color: var(--danger); }
+    .score-lbl { font-size: 0.82rem; color: var(--muted); margin-top: 6px; }
+
+    /* ---- Result Display ---- */
+    .result-box {
+      min-height: 130px;
+      background: #0b1422;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 22px;
+      padding: 20px;
+    }
+    .result-placeholder { color: var(--muted); font-size: 0.92rem; }
+    .result-vs { display: flex; align-items: center; gap: 20px; font-size: 3.2rem; }
+    .result-vs-sep { font-size: 1.1rem; font-weight: 800; color: var(--muted); }
+    .result-labels { font-size: 0.83rem; color: var(--muted); margin-top: 8px; }
+    .result-outcome { font-size: 1.45rem; font-weight: 800; margin-top: 12px; }
+    .result-outcome.win  { color: var(--success); }
+    .result-outcome.draw { color: var(--warning); }
+    .result-outcome.lose { color: var(--danger); }
+
+    .game-actions { text-align: center; }
+
+    /* ---- VS Layout ---- */
+    .vs-layout {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      width: 100%;
+    }
+    .vs-side {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      min-width: 90px;
+    }
+    .vs-emoji-big {
+      font-size: 3.8rem;
+      line-height: 1;
+      display: block;
+      transition: transform 0.18s ease;
+    }
+    .vs-side-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .vs-side-name {
+      font-size: 0.88rem;
+      color: var(--text);
+      font-weight: 500;
+      min-height: 1.2em;
+    }
+    .vs-sep-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .vs-sep-text {
+      font-size: 1.1rem;
+      font-weight: 800;
+      color: var(--muted);
+    }
+    .result-outcome-text {
+      font-size: 1.4rem;
+      font-weight: 800;
+      margin-top: 16px;
+      min-height: 2rem;
+      text-align: center;
+    }
+    .result-outcome-text.win  { color: var(--success); }
+    .result-outcome-text.draw { color: var(--warning); }
+    .result-outcome-text.lose { color: var(--danger); }
+
+    /* Spinning emoji flip effect */
+    @keyframes emoji-flip {
+      0%   { transform: rotateY(90deg) scale(0.6); opacity: 0; }
+      100% { transform: rotateY(0deg)  scale(1);   opacity: 1; }
+    }
+    .emoji-flip { animation: emoji-flip 0.09s ease-out both; }
+
+    /* Landing bounce */
+    @keyframes land-bounce {
+      0%   { transform: scale(0.5) rotateY(90deg); opacity: 0; }
+      60%  { transform: scale(1.3) rotateY(0deg);  opacity: 1; }
+      80%  { transform: scale(0.92); }
+      100% { transform: scale(1); }
+    }
+    .land-bounce { animation: land-bounce 0.35s ease-out both; }
+
+    /* ---- Animations ---- */
+    @keyframes pop {
+      0%   { transform: scale(.75); opacity: 0; }
+      65%  { transform: scale(1.08); }
+      100% { transform: scale(1);   opacity: 1; }
+    }
+    .pop { animation: pop .28s ease-out both; }
+
+    @keyframes shake {
+      0%,100% { transform: translateX(0); }
+      25%      { transform: translateX(-6px); }
+      75%      { transform: translateX(6px); }
+    }
+    .shake { animation: shake .4s ease; }
+  </style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <h1>AI 猜拳遊戲</h1>
+    <p>以 Teachable Machine 辨識手勢，即時與電腦一決高下</p>
+  </header>
+
+  <!-- Step 1: Load Model -->
+  <div class="card">
+    <div class="card-header">
+      <span class="step-badge">1</span>
+      <span class="card-title">載入 Teachable Machine 模型</span>
+    </div>
+    <div class="url-row">
+      <input id="model-url" type="text"
+        placeholder="https://teachablemachine.withgoogle.com/models/xxxxxxxx/" />
+      <button class="btn btn-primary" id="load-btn" onclick="loadModel()">載入模型</button>
+    </div>
+    <div class="status-wrap" id="model-status">
+      <span class="status-badge idle"><span class="status-dot"></span>尚未載入模型</span>
+    </div>
+  </div>
+
+  <!-- Step 2: Camera + Predictions -->
+  <div class="card-header" style="margin-bottom:12px; margin-top:4px;">
+    <span class="step-badge">2</span>
+    <span class="card-title">相機畫面與即時辨識</span>
+  </div>
+
+  <div class="game-layout">
+
+    <!-- Camera -->
+    <div class="card cam-card">
+      <div class="cam-card-header">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+          stroke="var(--muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M14.828 6.172a4 4 0 010 5.656M9.172 6.172a4 4 0 000 5.656"/>
+        </svg>
+        <span class="card-title" style="margin:0;">相機</span>
+      </div>
+      <div class="cam-body">
+        <div id="webcam-container">
+          <div class="cam-placeholder">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 10l4.553-2.069A1 1 0 0121 8.868v6.264a1 1 0 01-1.447.894L15 14M3 8a2 2 0 012-2h10a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/>
+            </svg>
+            <p>載入模型後自動啟動相機</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Prediction Panel -->
+    <div class="pred-panel">
+      <div class="card gesture-card">
+        <div class="card-title">目前辨識</div>
+        <span class="gesture-icon" id="gesture-icon">?</span>
+        <div class="gesture-name" id="gesture-name">--</div>
+        <div class="gesture-conf" id="gesture-conf">等待偵測...</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">各類別信心值</div>
+        <div class="conf-bars" id="conf-bars">
+          <div style="color:var(--muted);font-size:.88rem;text-align:center;padding:10px 0;">
+            載入模型後顯示
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Step 3: Play -->
+  <div class="card" style="margin-top:0;">
+    <div class="card-header">
+      <span class="step-badge">3</span>
+      <span class="card-title">猜拳對戰</span>
+    </div>
+
+    <div class="scoreboard">
+      <div class="score-item wins">
+        <div class="score-num" id="score-win">0</div>
+        <div class="score-lbl">勝</div>
+      </div>
+      <div class="score-item draws">
+        <div class="score-num" id="score-draw">0</div>
+        <div class="score-lbl">平</div>
+      </div>
+      <div class="score-item losses">
+        <div class="score-num" id="score-lose">0</div>
+        <div class="score-lbl">敗</div>
+      </div>
+    </div>
+
+    <div class="result-box" id="result-box">
+      <div class="result-placeholder">按下「猜拳」開始遊戲</div>
+    </div>
+    <!-- VS layout (hidden until model loads) -->
+    <div id="vs-display" style="display:none; flex-direction:column; align-items:center; width:100%;">
+      <div class="vs-layout">
+        <div class="vs-side">
+          <span class="vs-emoji-big" id="player-vs-icon">?</span>
+          <div class="vs-side-label">你</div>
+          <div class="vs-side-name" id="player-vs-name">--</div>
+        </div>
+        <div class="vs-sep-col">
+          <div class="vs-sep-text">VS</div>
+        </div>
+        <div class="vs-side">
+          <span class="vs-emoji-big" id="comp-spin-icon">&#x270A;</span>
+          <div class="vs-side-label">電腦</div>
+          <div class="vs-side-name" id="comp-vs-name">準備中...</div>
+        </div>
+      </div>
+      <div class="result-outcome-text" id="result-outcome-text"></div>
+    </div>
+
+    <div class="game-actions">
+      <button class="btn btn-play" id="play-btn" onclick="playGame()" disabled>猜拳！</button>
+      <br>
+      <button class="btn btn-ghost" onclick="resetScore()">重置分數</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  /* ---- State ---- */
+  let model       = null;
+  let webcam      = null;
+  let rafId       = null;
+  let lastPreds   = [];
+  let compSpinId  = null;   // setInterval for computer spin
+  let isPlaying   = false;  // lock during slot-machine animation
+  let compSpinIdx = 0;
+
+  /* ---- Gesture definitions ---- */
+  const GESTURES = {
+    rock:     { emoji: '\u270A', label: '石頭', keys: ['石頭','rock','stone','石'] },
+    scissors: { emoji: '\u270C', label: '剪刀', keys: ['剪刀','scissors','scissor','剪'] },
+    paper:    { emoji: '\u270B', label: '布',   keys: ['布','paper','cloth','紙'] }
+  };
+
+  /* rock beats scissors, scissors beats paper, paper beats rock */
+  const BEATS = { rock: 'scissors', scissors: 'paper', paper: 'rock' };
+
+  function detectGestureKey(className) {
+    const lower = className.toLowerCase();
+    for (const [k, v] of Object.entries(GESTURES)) {
+      if (v.keys.some(kw => lower.includes(kw.toLowerCase()))) return k;
+    }
+    return null;
+  }
+
+  /* ---- Status helper ---- */
+  function setStatus(type, msg) {
+    document.getElementById('model-status').innerHTML =
+      `<span class="status-badge ${type}"><span class="status-dot"></span>${msg}</span>`;
+  }
+
+  /* ---- Load model ---- */
+  async function loadModel() {
+    let url = document.getElementById('model-url').value.trim();
+    if (!url) { alert('請輸入模型連結'); return; }
+    if (!url.endsWith('/')) url += '/';
+
+    const loadBtn = document.getElementById('load-btn');
+    loadBtn.disabled = true;
+    setStatus('loading', '載入模型中...');
+
+    try {
+      if (webcam) { webcam.stop(); cancelAnimationFrame(rafId); }
+
+      model = await tmImage.load(url + 'model.json', url + 'metadata.json');
+      setStatus('loading', '啟動相機中...');
+
+      webcam = new tmImage.Webcam(480, 360, true); // flip = true (mirror)
+      await webcam.setup();
+      await webcam.play();
+
+      const container = document.getElementById('webcam-container');
+      container.innerHTML = '';
+      container.appendChild(webcam.canvas);
+
+      buildConfBars();
+      rafId = requestAnimationFrame(predLoop);
+
+      setStatus('ready', '模型已就緒，相機已啟動');
+      document.getElementById('play-btn').disabled = false;
+      initGameDisplay();
+      startCompSpin();
+    } catch (err) {
+      console.error(err);
+      setStatus('error', '載入失敗：' + err.message);
+    } finally {
+      loadBtn.disabled = false;
+    }
+  }
+
+  /* ---- Build confidence bar UI ---- */
+  function buildConfBars() {
+    const wrap = document.getElementById('conf-bars');
+    wrap.innerHTML = '';
+    model.getClassLabels().forEach((cls, i) => {
+      wrap.insertAdjacentHTML('beforeend', `
+        <div class="conf-item">
+          <div class="conf-label-row">
+            <span class="conf-label">${cls}</span>
+            <span class="conf-val" id="cv${i}">0.0%</span>
+          </div>
+          <div class="conf-track"><div class="conf-fill" id="cb${i}" style="width:0%"></div></div>
+        </div>`);
+    });
+  }
+
+  /* ---- Prediction loop ---- */
+  async function predLoop() {
+    webcam.update();
+    lastPreds = await model.predict(webcam.canvas);
+
+    let topIdx = 0;
+    lastPreds.forEach((p, i) => { if (p.probability > lastPreds[topIdx].probability) topIdx = i; });
+    const top = lastPreds[topIdx];
+    const gKey = detectGestureKey(top.className);
+    const g = gKey ? GESTURES[gKey] : null;
+
+    document.getElementById('gesture-icon').textContent = g ? g.emoji : '?';
+    document.getElementById('gesture-name').textContent = top.className;
+    document.getElementById('gesture-conf').textContent =
+      `信心值：${(top.probability * 100).toFixed(1)}%`;
+
+    lastPreds.forEach((p, i) => {
+      const pct = (p.probability * 100).toFixed(1);
+      const bar = document.getElementById('cb' + i);
+      const val = document.getElementById('cv' + i);
+      if (bar) { bar.style.width = pct + '%'; bar.className = 'conf-fill' + (i === topIdx ? ' top' : ''); }
+      if (val) val.textContent = pct + '%';
+    });
+
+    rafId = requestAnimationFrame(predLoop);
+  }
+
+  /* ---- Play game ---- */
+  function playGame() {
+    if (!model || !lastPreds.length) return;
+
+    /* Get top prediction */
+    let topIdx = 0;
+    lastPreds.forEach((p, i) => { if (p.probability > lastPreds[topIdx].probability) topIdx = i; });
+    const playerKey = detectGestureKey(lastPreds[topIdx].className);
+
+    if (!playerKey) {
+      const box = document.getElementById('result-box');
+      box.innerHTML = '<div class="result-placeholder shake">無法辨識手勢，請調整相機角度</div>';
+      box.querySelector('.shake').addEventListener('animationend', e => e.target.classList.remove('shake'));
+      return;
+    }
+
+    /* Computer random pick */
+    const keys = Object.keys(GESTURES);
+    const compKey = keys[Math.floor(Math.random() * keys.length)];
+
+    /* Determine outcome */
+    let outcome;
+    if (playerKey === compKey) outcome = 'draw';
+    else if (BEATS[playerKey] === compKey) outcome = 'win';
+    else outcome = 'lose';
+
+    /* Update score */
+    const scoreId = { win: 'score-win', draw: 'score-draw', lose: 'score-lose' }[outcome];
+    const el = document.getElementById(scoreId);
+    el.textContent = parseInt(el.textContent) + 1;
+    el.classList.remove('pop');
+    void el.offsetWidth; // reflow to restart animation
+    el.classList.add('pop');
+
+    /* Show result */
+    const pG = GESTURES[playerKey];
+    const cG = GESTURES[compKey];
+    const outcomeText = { win: '你贏了！', draw: '平局', lose: '電腦獲勝' }[outcome];
+    document.getElementById('result-box').innerHTML = `
+      <div class="result-vs pop">
+        <span title="你：${pG.label}">${pG.emoji}</span>
+        <span class="result-vs-sep">VS</span>
+        <span title="電腦：${cG.label}">${cG.emoji}</span>
+      </div>
+      <div class="result-labels">你：${pG.label} &nbsp;/&nbsp; 電腦：${cG.label}</div>
+      <div class="result-outcome ${outcome} pop">${outcomeText}</div>`;
+  }
+
+  /* ---- Reset ---- */
+  function resetScore() {
+    ['score-win','score-draw','score-lose'].forEach(id => document.getElementById(id).textContent = '0');
+    document.getElementById('result-box').innerHTML =
+      '<div class="result-placeholder">按下「猜拳」開始遊戲</div>';
+  }
+</script>
+</body>
+</html>
