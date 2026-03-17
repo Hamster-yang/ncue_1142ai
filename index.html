@@ -555,6 +555,61 @@
     });
   }
 
+  /* ---- Game display init ---- */
+  function initGameDisplay() {
+    document.getElementById('result-box').style.display = 'none';
+    const vs = document.getElementById('vs-display');
+    vs.style.display = 'flex';
+  }
+
+  /* ---- Computer spin ---- */
+  const SPIN_KEYS   = ['rock', 'scissors', 'paper'];
+  const SPIN_EMOJIS = SPIN_KEYS.map(k => GESTURES[k].emoji);
+
+  function setSpinEmoji(emoji, cls) {
+    const el = document.getElementById('comp-spin-icon');
+    if (!el) return;
+    el.classList.remove('emoji-flip', 'land-bounce');
+    void el.offsetWidth;
+    el.textContent = emoji;
+    if (cls) el.classList.add(cls);
+  }
+
+  function startCompSpin() {
+    clearInterval(compSpinId);
+    document.getElementById('comp-vs-name').textContent = '輪轉中...';
+    document.getElementById('result-outcome-text').textContent = '';
+    document.getElementById('result-outcome-text').className = 'result-outcome-text';
+    compSpinId = setInterval(() => {
+      compSpinIdx = (compSpinIdx + 1) % SPIN_EMOJIS.length;
+      setSpinEmoji(SPIN_EMOJIS[compSpinIdx], 'emoji-flip');
+    }, 110);
+  }
+
+  /* Slot-machine slowdown, land on targetKey, then call callback */
+  function stopCompSpin(targetKey, callback) {
+    clearInterval(compSpinId);
+    compSpinId = null;
+
+    const targetEmoji = GESTURES[targetKey].emoji;
+    const others = SPIN_EMOJIS.filter(e => e !== targetEmoji);
+    const delays = [130, 200, 300]; // increasing intervals before landing
+    let step = 0;
+
+    function tick() {
+      if (step < delays.length - 1) {
+        setSpinEmoji(others[step % others.length], 'emoji-flip');
+        step++;
+        setTimeout(tick, delays[step]);
+      } else {
+        setSpinEmoji(targetEmoji, 'land-bounce');
+        document.getElementById('comp-vs-name').textContent = GESTURES[targetKey].label;
+        setTimeout(callback, 400);
+      }
+    }
+    setTimeout(tick, delays[0]);
+  }
+
   /* ---- Prediction loop ---- */
   async function predLoop() {
     webcam.update();
@@ -566,10 +621,17 @@
     const gKey = detectGestureKey(top.className);
     const g = gKey ? GESTURES[gKey] : null;
 
+    /* Update right-panel detection display */
     document.getElementById('gesture-icon').textContent = g ? g.emoji : '?';
     document.getElementById('gesture-name').textContent = top.className;
     document.getElementById('gesture-conf').textContent =
       `信心值：${(top.probability * 100).toFixed(1)}%`;
+
+    /* Update player side in VS layout */
+    const pIcon = document.getElementById('player-vs-icon');
+    const pName = document.getElementById('player-vs-name');
+    if (pIcon) pIcon.textContent = g ? g.emoji : '?';
+    if (pName) pName.textContent = g ? g.label : top.className;
 
     lastPreds.forEach((p, i) => {
       const pct = (p.probability * 100).toFixed(1);
@@ -584,7 +646,7 @@
 
   /* ---- Play game ---- */
   function playGame() {
-    if (!model || !lastPreds.length) return;
+    if (!model || !lastPreds.length || isPlaying) return;
 
     /* Get top prediction */
     let topIdx = 0;
@@ -592,49 +654,66 @@
     const playerKey = detectGestureKey(lastPreds[topIdx].className);
 
     if (!playerKey) {
-      const box = document.getElementById('result-box');
-      box.innerHTML = '<div class="result-placeholder shake">無法辨識手勢，請調整相機角度</div>';
-      box.querySelector('.shake').addEventListener('animationend', e => e.target.classList.remove('shake'));
+      const outcomeEl = document.getElementById('result-outcome-text');
+      outcomeEl.textContent = '無法辨識手勢，請調整相機角度';
+      outcomeEl.className = 'result-outcome-text shake';
+      outcomeEl.addEventListener('animationend', () => {
+        outcomeEl.classList.remove('shake');
+      }, { once: true });
       return;
     }
 
-    /* Computer random pick */
+    /* Lock during animation */
+    isPlaying = true;
+    document.getElementById('play-btn').disabled = true;
+
+    /* Pre-decide computer gesture */
     const keys = Object.keys(GESTURES);
     const compKey = keys[Math.floor(Math.random() * keys.length)];
 
-    /* Determine outcome */
-    let outcome;
-    if (playerKey === compKey) outcome = 'draw';
-    else if (BEATS[playerKey] === compKey) outcome = 'win';
-    else outcome = 'lose';
+    /* Stop spinning with slot-machine effect, then show result */
+    stopCompSpin(compKey, () => {
+      /* Determine outcome */
+      let outcome;
+      if (playerKey === compKey) outcome = 'draw';
+      else if (BEATS[playerKey] === compKey) outcome = 'win';
+      else outcome = 'lose';
 
-    /* Update score */
-    const scoreId = { win: 'score-win', draw: 'score-draw', lose: 'score-lose' }[outcome];
-    const el = document.getElementById(scoreId);
-    el.textContent = parseInt(el.textContent) + 1;
-    el.classList.remove('pop');
-    void el.offsetWidth; // reflow to restart animation
-    el.classList.add('pop');
+      /* Update score */
+      const scoreId = { win: 'score-win', draw: 'score-draw', lose: 'score-lose' }[outcome];
+      const el = document.getElementById(scoreId);
+      el.textContent = parseInt(el.textContent) + 1;
+      el.classList.remove('pop');
+      void el.offsetWidth;
+      el.classList.add('pop');
 
-    /* Show result */
-    const pG = GESTURES[playerKey];
-    const cG = GESTURES[compKey];
-    const outcomeText = { win: '你贏了！', draw: '平局', lose: '電腦獲勝' }[outcome];
-    document.getElementById('result-box').innerHTML = `
-      <div class="result-vs pop">
-        <span title="你：${pG.label}">${pG.emoji}</span>
-        <span class="result-vs-sep">VS</span>
-        <span title="電腦：${cG.label}">${cG.emoji}</span>
-      </div>
-      <div class="result-labels">你：${pG.label} &nbsp;/&nbsp; 電腦：${cG.label}</div>
-      <div class="result-outcome ${outcome} pop">${outcomeText}</div>`;
+      /* Show outcome text */
+      const outcomeText = { win: '你贏了！', draw: '平局', lose: '電腦獲勝' }[outcome];
+      const outcomeEl = document.getElementById('result-outcome-text');
+      outcomeEl.textContent = outcomeText;
+      outcomeEl.className = 'result-outcome-text ' + outcome + ' pop';
+
+      /* Restart spin after 1.6s */
+      setTimeout(() => {
+        startCompSpin();
+        isPlaying = false;
+        document.getElementById('play-btn').disabled = false;
+      }, 1600);
+    });
   }
 
   /* ---- Reset ---- */
   function resetScore() {
     ['score-win','score-draw','score-lose'].forEach(id => document.getElementById(id).textContent = '0');
-    document.getElementById('result-box').innerHTML =
-      '<div class="result-placeholder">按下「猜拳」開始遊戲</div>';
+    const outcomeEl = document.getElementById('result-outcome-text');
+    if (outcomeEl) {
+      outcomeEl.textContent = '';
+      outcomeEl.className = 'result-outcome-text';
+    }
+    if (!model) {
+      document.getElementById('result-box').innerHTML =
+        '<div class="result-placeholder">按下「猜拳」開始遊戲</div>';
+    }
   }
 </script>
 </body>
